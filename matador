@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  MATADOR - Gerenciador Interativo de Processos
+#  Autor  : Carlos Henrique Tourinho Santana
+#  GitHub : https://github.com/henriquetourinho
+#  Wiki   : https://wiki.debian.org/henriquetourinho
+#  Site   : https://henriquetourinho.com.br/
+#  Email  : henriquetourinho@riseup.net
+#  Versão : 2.0  |  Licença: GPL-3.0
+# =============================================================================
+
+# ── Cores ─────────────────────────────────────────────────────────────────────
+R='\033[0;31m'; G='\033[0;32m'; Y='\033[0;33m'
+C='\033[0;36m'; W='\033[1;37m'; D='\033[2m'
+BOLD='\033[1m'; RST='\033[0m'
+
+SCRIPT_PID=$$
+MARCADOS=()
+
+# ── Banner ────────────────────────────────────────────────────────────────────
+banner() {
+    clear
+    echo -e "${R}${BOLD}"
+    echo '  ███╗   ███╗ █████╗ ████████╗ █████╗ ██████╗  ██████╗ ██████╗ '
+    echo '  ████╗ ████║██╔══██╗╚══██╔══╝██╔══██╗██╔══██╗██╔═══██╗██╔══██╗'
+    echo '  ██╔████╔██║███████║   ██║   ███████║██║  ██║██║   ██║██████╔╝'
+    echo '  ██║╚██╔╝██║██╔══██║   ██║   ██╔══██║██║  ██║██║   ██║██╔══██╗'
+    echo '  ██║ ╚═╝ ██║██║  ██║   ██║   ██║  ██║██████╔╝╚██████╔╝██║  ██║'
+    echo '  ╚═╝     ╚═╝╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚═════╝  ╚═════╝ ╚═╝  ╚═╝'
+    echo -e "${RST}"
+    echo -e "  ${BOLD}${W}Autor   :${RST} Carlos Henrique Tourinho Santana"
+    echo -e "  ${BOLD}${W}Site    :${RST} ${C}https://henriquetourinho.com.br/${RST}"
+    echo -e "  ${BOLD}${W}GitHub  :${RST} ${C}https://github.com/henriquetourinho${RST}"
+    echo -e "  ${BOLD}${W}Wiki    :${RST} ${C}https://wiki.debian.org/henriquetourinho${RST}"
+    echo -e "  ${BOLD}${W}Email   :${RST} ${C}henriquetourinho@riseup.net${RST}"
+    echo -e "  ${D}──────────────────────────────────────────────────────────────${RST}"
+    echo ""
+}
+
+# ── Descreve o processo em linguagem humana ───────────────────────────────────
+descrever() {
+    local cmd="$1"
+    case "$cmd" in
+        *firefox*|*chrome*|*chromium*|*brave*)     echo "Navegador de internet" ;;
+        *spotify*)                                  echo "Spotify (música)" ;;
+        *vlc*|*mpv*|*totem*)                       echo "Reprodutor de vídeo/áudio" ;;
+        *telegram*|*whatsapp*|*signal*)             echo "Mensagens" ;;
+        *code*|*vscode*|*vscodium*)                echo "Editor de código (VS Code)" ;;
+        *terminal*|*konsole*|*xterm*|*bash*|*zsh*) echo "Terminal / Shell" ;;
+        *python*|*python3*)                        echo "Script Python" ;;
+        *node*|*nodejs*)                           echo "Aplicação Node.js" ;;
+        *java*)                                    echo "Aplicação Java" ;;
+        *docker*)                                  echo "Docker (containers)" ;;
+        *ssh*)                                     echo "Conexão SSH" ;;
+        *apt*|*dpkg*)                              echo "Gerenciador de pacotes" ;;
+        *Xorg*|*Xwayland*)                         echo "Servidor gráfico (display)" ;;
+        *systemd*)                                 echo "Serviço do sistema" ;;
+        *NetworkManager*|*dhclient*)               echo "Gerenciador de rede" ;;
+        *pulseaudio*|*pipewire*)                   echo "Servidor de áudio" ;;
+        *kwin*|*mutter*|*openbox*)                 echo "Gerenciador de janelas" ;;
+        *nautilus*|*thunar*|*dolphin*)             echo "Gerenciador de arquivos" ;;
+        *gimp*)                                    echo "Editor de imagem (GIMP)" ;;
+        *libreoffice*)                             echo "LibreOffice (escritório)" ;;
+        *mysqld*|*postgres*|*mongod*)              echo "Banco de dados" ;;
+        *nginx*|*apache*)                          echo "Servidor web" ;;
+        *cups*)                                    echo "Serviço de impressão" ;;
+        *bluetooth*)                               echo "Serviço Bluetooth" ;;
+        *kthread*|*migration*|*rcu*|*watchdog*)    echo "Processo do kernel (sistema)" ;;
+        *)                                         echo "$cmd" ;;
+    esac
+}
+
+# ── Barra de uso visual ───────────────────────────────────────────────────────
+barra() {
+    local val="${1/\%/}"
+    local max=15
+    val=$(printf "%.0f" "${val:-0}" 2>/dev/null || echo 0)
+    local filled=$(( val * max / 100 ))
+    (( filled > max )) && filled=$max
+    local empty=$(( max - filled ))
+    local cor="$G"
+    (( val > 50 )) && cor="$Y"
+    (( val > 80 )) && cor="$R"
+    printf "${cor}["
+    printf '%*s' "$filled" | tr ' ' '█'
+    printf "${D}"
+    printf '%*s' "$empty"  | tr ' ' '░'
+    printf "${RST}${cor}]${RST} ${val}%%"
+}
+
+# ── Coletar processos ─────────────────────────────────────────────────────────
+listar() {
+    local filtro="${1:-}"
+    _PIDS=(); _USERS=(); _CPUS=(); _MEMS=(); _CMDS=(); _DESC=()
+
+    while IFS= read -r linha; do
+        local pid user cpu mem cmd
+        pid=$(awk  '{print $2}'  <<< "$linha")
+        user=$(awk '{print $1}'  <<< "$linha")
+        cpu=$(awk  '{print $3}'  <<< "$linha")
+        mem=$(awk  '{print $4}'  <<< "$linha")
+        cmd=$(awk  '{for(i=11;i<=NF;i++) printf "%s ",$i; print ""}' <<< "$linha" \
+              | sed 's|/[^ ]*/||g; s/[[:space:]]*$//' | cut -c1-30)
+
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        (( pid <= 2 ))            && continue
+        [[ "$pid" == "$SCRIPT_PID" ]] && continue
+
+        local desc; desc=$(descrever "$cmd")
+
+        if [[ -n "$filtro" ]]; then
+            grep -qi "$filtro" <<< "$desc $cmd $user" || continue
+        fi
+
+        _PIDS+=("$pid"); _USERS+=("$user"); _CPUS+=("$cpu")
+        _MEMS+=("$mem"); _CMDS+=("$cmd");  _DESC+=("$desc")
+    done < <(ps aux --no-headers 2>/dev/null | sort -k3 -rn)
+}
+
+# ── Exibir tabela ─────────────────────────────────────────────────────────────
+exibir_tabela() {
+    listar "${1:-}"
+    local total=${#_PIDS[@]}
+
+    echo -e "${BOLD}${W}  Processos em execução: ${G}${total}${RST}"
+    [[ -n "${1:-}" ]] && echo -e "  ${C}Filtro: \"${1}\"${RST}"
+    echo ""
+    printf "${BOLD}${C}  %-4s  %-7s  %-12s  %-22s  %-20s  %-20s  %s${RST}\n" \
+        "Nº" "PID" "USUÁRIO" "O QUE É" "CPU" "MEM" "PROCESSO"
+    echo -e "  ${D}$(printf '%.0s─' {1..105})${RST}"
+
+    for i in "${!_PIDS[@]}"; do
+        local num=$(( i + 1 ))
+        local pid="${_PIDS[$i]}"
+        local marcado=""
+        for m in "${MARCADOS[@]}"; do
+            [[ "$m" == "$pid" ]] && marcado="${R}${BOLD} [✓]${RST}" && break
+        done
+
+        local cpu_int
+        cpu_int=$(printf "%.0f" "${_CPUS[$i]:-0}" 2>/dev/null || echo 0)
+        local cor="$RST"
+        (( cpu_int > 50 )) && cor="${Y}"
+        (( cpu_int > 80 )) && cor="${R}"
+
+        printf "  ${cor}%-4s${RST}  %-7s  %-12s  %-22s  %s  %s  %s%s\n" \
+            "$num" "$pid" "${_USERS[$i]}" "${_DESC[$i]}" \
+            "$(barra "${_CPUS[$i]}")" "$(barra "${_MEMS[$i]}")" \
+            "${_CMDS[$i]}" "$marcado"
+    done
+
+    echo -e "  ${D}$(printf '%.0s─' {1..105})${RST}"
+    echo ""
+
+    if [[ ${#MARCADOS[@]} -gt 0 ]]; then
+        echo -e "  ${Y}${BOLD}Selecionados para matar (${#MARCADOS[@]}):${RST} ${MARCADOS[*]}"
+        echo ""
+    fi
+}
+
+# ── Menu ──────────────────────────────────────────────────────────────────────
+menu_acoes() {
+    echo -e "  ${BOLD}O que deseja fazer?${RST}"
+    echo ""
+    echo -e "  ${G}[número]${RST}   Selecionar pelo número  (ex: 3  ou  1 4 7)"
+    echo -e "  ${C}[/termo]${RST}   Buscar processo         (ex: /firefox  /python)"
+    echo -e "  ${Y}[k]${RST}        Matar os selecionados"
+    echo -e "  ${Y}[ka N]${RST}     Matar direto pelo número (ex: ka 5)"
+    echo -e "  ${D}[l]${RST}        Limpar seleção"
+    echo -e "  ${D}[r]${RST}        Atualizar lista"
+    echo -e "  ${R}[q]${RST}        Sair"
+    echo ""
+    echo -ne "  ${BOLD}➜ ${RST}"
+}
+
+# ── Selecionar ────────────────────────────────────────────────────────────────
+selecionar() {
+    local entrada; entrada=$(echo "$1" | tr ',' ' ')
+    for token in $entrada; do
+        [[ "$token" =~ ^[0-9]+$ ]] || continue
+        local idx=$(( token - 1 ))
+        if (( idx >= 0 && idx < ${#_PIDS[@]} )); then
+            local pid="${_PIDS[$idx]}"
+            local ja=0
+            for m in "${MARCADOS[@]}"; do [[ "$m" == "$pid" ]] && ja=1 && break; done
+            if (( ja == 0 )); then
+                MARCADOS+=("$pid")
+                echo -e "  ${G}✓ Selecionado:${RST} ${_DESC[$idx]} (PID $pid)"
+            else
+                local novos=()
+                for m in "${MARCADOS[@]}"; do [[ "$m" != "$pid" ]] && novos+=("$m"); done
+                MARCADOS=("${novos[@]}")
+                echo -e "  ${Y}↩ Desmarcado:${RST} ${_DESC[$idx]} (PID $pid)"
+            fi
+        else
+            echo -e "  ${R}✗ Número $token não existe na lista.${RST}"
+        fi
+    done
+}
+
+# ── Escolher sinal ────────────────────────────────────────────────────────────
+escolher_sinal() {
+    echo ""
+    echo -e "  ${BOLD}Como deseja encerrar?${RST}"
+    echo -e "  ${G}[1]${RST} Normal  — pede para o programa fechar (recomendado)"
+    echo -e "  ${R}[2]${RST} Forçado — mata na hora, sem chance de salvar"
+    echo -ne "  Escolha [1/2] (padrão: 1): "
+    local op; read -r op
+    [[ "${op:-1}" == "2" ]] && echo "9" || echo "15"
+}
+
+# ── Executar kill ─────────────────────────────────────────────────────────────
+executar_kill() {
+    local -a alvos=("$@")
+    [[ ${#alvos[@]} -eq 0 ]] && echo -e "\n  ${Y}Nenhum processo selecionado.${RST}" && return
+
+    echo ""
+    echo -e "  ${BOLD}${R}Processos que serão encerrados:${RST}"
+    for pid in "${alvos[@]}"; do
+        local info; info=$(ps -p "$pid" -o cmd --no-headers 2>/dev/null | cut -c1-50 || echo "???")
+        echo -e "  ${R}✖${RST} PID ${BOLD}$pid${RST} — $(descrever "$info")"
+    done
+
+    echo ""
+    echo -ne "  ${Y}${BOLD}Confirmar? [s/N]: ${RST}"
+    local conf; read -r conf
+    [[ "${conf,,}" != "s" && "${conf,,}" != "sim" ]] && echo -e "  ${D}Cancelado.${RST}" && return
+
+    local sinal; sinal=$(escolher_sinal)
+    local sig_nome; [[ "$sinal" == "9" ]] && sig_nome="SIGKILL (forçado)" || sig_nome="SIGTERM (normal)"
+
+    echo ""
+    local ok=0 fail=0
+    for pid in "${alvos[@]}"; do
+        local desc; desc=$(ps -p "$pid" -o cmd --no-headers 2>/dev/null | cut -c1-40 || echo "???")
+        desc=$(descrever "$desc")
+        if kill -"$sinal" "$pid" 2>/dev/null; then
+            echo -e "  ${G}✓${RST} PID $pid ($desc) — encerrado com $sig_nome"
+            (( ok++ ))
+        else
+            echo -e "  ${R}✗${RST} PID $pid ($desc) — falhou (sem permissão ou já encerrado)"
+            (( fail++ ))
+        fi
+    done
+
+    echo ""
+    [[ $ok -gt 0 ]]   && echo -e "  ${G}${BOLD}$ok processo(s) encerrado(s) com sucesso.${RST}"
+    [[ $fail -gt 0 ]] && echo -e "  ${R}${BOLD}$fail processo(s) não puderam ser encerrados.${RST}"
+    MARCADOS=()
+}
+
+# ── MAIN LOOP ─────────────────────────────────────────────────────────────────
+main() {
+    [[ ! -t 1 ]] && echo "matador precisa de um terminal." && exit 1
+
+    local filtro_atual=""
+
+    while true; do
+        banner
+        exibir_tabela "$filtro_atual"
+        menu_acoes
+
+        local entrada; read -r entrada
+        echo ""
+
+        case "$entrada" in
+            q|Q|sair|exit)
+                echo -e "  ${D}Até mais.${RST}\n"
+                exit 0
+                ;;
+            r|R|"")
+                filtro_atual=""
+                ;;
+            /*)
+                filtro_atual="${entrada:1}"
+                ;;
+            l|L|limpar)
+                MARCADOS=()
+                echo -e "  ${D}Seleção limpa.${RST}"
+                sleep 1
+                ;;
+            k|K)
+                executar_kill "${MARCADOS[@]}"
+                echo -ne "\n  ${D}Pressione ENTER para continuar...${RST}"
+                read -r
+                ;;
+            ka\ *|KA\ *)
+                local num="${entrada#* }"
+                local idx=$(( num - 1 ))
+                if (( idx >= 0 && idx < ${#_PIDS[@]} )); then
+                    executar_kill "${_PIDS[$idx]}"
+                else
+                    echo -e "  ${R}Número inválido.${RST}"
+                fi
+                echo -ne "\n  ${D}Pressione ENTER para continuar...${RST}"
+                read -r
+                ;;
+            *)
+                if [[ "$entrada" =~ ^[0-9,\ ]+$ ]]; then
+                    selecionar "$entrada"
+                    echo -ne "\n  ${D}Pressione ENTER para continuar...${RST}"
+                    read -r
+                else
+                    echo -e "  ${R}Comando não reconhecido.${RST}"
+                    sleep 1
+                fi
+                ;;
+        esac
+    done
+}
+
+main "$@"
